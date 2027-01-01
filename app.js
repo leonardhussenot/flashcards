@@ -274,6 +274,9 @@ let allCards = [];
 let sessionQueue = [];
 let sessionReviewedCards = [];
 let sessionIndex = 0;
+let storyPrefetchKey = '';
+let storyPrefetchPromise = null;
+let storyAlreadyDisplayed = false;
 let isCardFlipped = false;
 let hasRevealedCurrent = false;
 let isAdvancing = false;
@@ -753,6 +756,9 @@ async function startRevisionSession() {
   sessionReviewedCards = [];
   sessionIndex = 0;
   sessionStats = { well: 0, approx: 0, not: 0 };
+  storyPrefetchKey = '';
+  storyPrefetchPromise = null;
+  storyAlreadyDisplayed = false;
 
   showView('revise');
   renderCurrentSessionCard();
@@ -783,6 +789,7 @@ async function handleRateCard(rating) {
 
   const updated = reviewCard(current.card, rating, Date.now());
   sessionReviewedCards.push(updated);
+  maybePrefetchSessionStory();
   recordTodayReview(currentLang, allCards);
   await saveCard(updated, currentLang);
 
@@ -812,6 +819,7 @@ function finishRevisionSession() {
   completeStatusEl.classList.remove('is-error');
   storyCardEl.textContent = '';
   storyCardEl.classList.add('is-gone');
+  storyAlreadyDisplayed = false;
   btnCopyStory.disabled = false;
   iconStoryDefault.classList.remove('is-gone');
   iconStoryLoading.classList.add('is-gone');
@@ -855,6 +863,30 @@ function renderStoryMarkdown(rawText) {
     .join('');
 }
 
+function getStoryCardsKey(cards, lang) {
+  return (
+    `${lang}::` +
+    cards.map((c) => `${c.id}:${c.german}:${c.translation}`).join('||')
+  );
+}
+
+function maybePrefetchSessionStory() {
+  if (!hasGeminiApiKey() || !sessionQueue.length) return;
+  const triggerAt = Math.min(2, sessionQueue.length);
+  if (sessionReviewedCards.length < triggerAt) return;
+
+  const plannedCards = sessionQueue.map((item) => item.card);
+  const key = getStoryCardsKey(plannedCards, currentLang);
+  if (key === storyPrefetchKey && storyPrefetchPromise) return;
+
+  storyPrefetchKey = key;
+  const prompt = buildSessionStoryPrompt(plannedCards, currentLang);
+  storyPrefetchPromise = generateWithGemini({
+    prompt,
+    temperature: 0.75
+  }).catch(() => null);
+}
+
 let storyCopyTimer = null;
 btnCopyStory.addEventListener('click', async () => {
   if (!sessionReviewedCards.length || btnCopyStory.disabled) return;
@@ -866,15 +898,30 @@ btnCopyStory.addEventListener('click', async () => {
     iconStoryCopied.classList.add('is-gone');
     iconStoryLoading.classList.remove('is-gone');
     completeStatusEl.classList.remove('is-error');
-    completeStatusEl.textContent = 'Writing story…';
 
     try {
-      const storyText = await generateWithGemini({
-        prompt,
-        temperature: 0.75
-      });
+      let storyText = null;
+      const reviewedKey = getStoryCardsKey(sessionReviewedCards, currentLang);
+
+      if (
+        !storyAlreadyDisplayed &&
+        storyPrefetchPromise &&
+        storyPrefetchKey === reviewedKey
+      ) {
+        storyText = await storyPrefetchPromise;
+      }
+
+      if (!storyText) {
+        completeStatusEl.textContent = 'Writing story…';
+        storyText = await generateWithGemini({
+          prompt,
+          temperature: 0.75
+        });
+      }
+
       storyCardEl.innerHTML = renderStoryMarkdown(storyText);
       storyCardEl.classList.remove('is-gone');
+      storyAlreadyDisplayed = true;
       completeStatusEl.textContent = '';
     } catch (err) {
       completeStatusEl.classList.add('is-error');
@@ -942,6 +989,12 @@ formEditCard.addEventListener('submit', async (e) => {
   );
 
   current.card = saved;
+  const idxInReviewed = sessionReviewedCards.findIndex((c) => c.id === saved.id);
+  if (idxInReviewed !== -1) {
+    sessionReviewedCards[idxInReviewed] = saved;
+  }
+  maybePrefetchSessionStory();
+
   const frontIsTarget = current.direction === 'de-to-tr';
   applyTextSizing(
     cardFrontTextEl,
@@ -972,6 +1025,7 @@ btnConfirmDelete.addEventListener('click', async () => {
 
   await deleteCard(current.card.id, currentLang);
   sessionQueue.splice(sessionIndex, 1);
+  maybePrefetchSessionStory();
 
   if (sessionIndex >= sessionQueue.length) {
     finishRevisionSession();

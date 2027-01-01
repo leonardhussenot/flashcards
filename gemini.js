@@ -1,10 +1,11 @@
 // Client-side Gemini API helper (BYOK stored strictly in local device storage)
-// Uses floating 'gemini-flash-latest' by default + automatic ListModels self-healing on 404
+// Uses 'gemini-flash-lite-latest' + minimal thinking for ultra-low latency,
+// with automatic ListModels self-healing if any model ID ever returns 404.
 
 const API_KEY_STORAGE = 'gemini_api_key';
-const MODEL_CACHE_STORAGE = 'gemini_active_model';
+const MODEL_CACHE_STORAGE = 'gemini_fast_model_v2';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_MODEL = 'gemini-flash-latest';
+const DEFAULT_MODEL = 'gemini-flash-lite-latest';
 
 const EXCLUDED_MODEL_KEYWORDS = [
   'tts',
@@ -66,7 +67,8 @@ function setCachedModel(modelId) {
 }
 
 /**
- * Ranks available ListModels entries to pick the best general multimodal Flash model.
+ * Ranks available ListModels entries to pick the fastest multimodal Flash-Lite
+ * (or standard Flash fallback) model.
  */
 export function pickBestFlashModel(modelsList, failedModel = '') {
   if (!Array.isArray(modelsList)) return null;
@@ -84,22 +86,23 @@ export function pickBestFlashModel(modelsList, failedModel = '') {
     const lower = id.toLowerCase();
     if (EXCLUDED_MODEL_KEYWORDS.some((kw) => lower.includes(kw))) continue;
 
-    // Extract numeric version if present (e.g. gemini-3.8-flash -> 3.8)
     const verMatch = lower.match(/^gemini-(\d+(?:\.\d+)?)/);
     const version = verMatch ? parseFloat(verMatch[1]) : 0;
 
     const isFlash = lower.includes('flash');
     const isLite = lower.includes('lite');
     const isPreview = lower.includes('preview') || lower.includes('exp');
-    const isLatestAlias = lower === 'gemini-flash-latest';
+    const isLiteLatestAlias = lower === 'gemini-flash-lite-latest';
+    const isFlashLatestAlias = lower === 'gemini-flash-latest';
 
-    // Score: prefer standard Flash (non-lite, non-preview) with highest version
+    // Prefer Flash-Lite first for speed & high free-tier quota, then standard Flash
     let score = 0;
-    if (isFlash && !isLite) score += 1000;
-    else if (isFlash && isLite) score += 700;
+    if (isFlash && isLite) score += 1200;
+    else if (isFlash) score += 950;
     else score += 300;
 
-    if (isLatestAlias) score += 150;
+    if (isLiteLatestAlias) score += 160;
+    else if (isFlashLatestAlias) score += 120;
     if (!isPreview) score += 80;
     score += version * 20;
 
@@ -139,10 +142,10 @@ function loadImageElement(url) {
 }
 
 /**
- * Downscales high-res iPhone photos (HEIC/JPEG/PNG) on-device to a crisp ~1600px JPEG
- * so uploads are fast (~250 KB) and light on free-tier token limits.
+ * Downscales high-res iPhone photos (HEIC/JPEG/PNG) on-device to a crisp ~1280px JPEG
+ * (~120-180 KB) for fast mobile uploads and rapid OCR tokenization.
  */
-export async function prepareImageForGemini(file, maxEdge = 1600, quality = 0.84) {
+export async function prepareImageForGemini(file, maxEdge = 1280, quality = 0.78) {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await loadImageElement(objectUrl);
@@ -181,7 +184,14 @@ export async function prepareImageForGemini(file, maxEdge = 1600, quality = 0.84
   }
 }
 
-async function sendGenerateRequest(apiKey, modelId, parts, temperature) {
+async function sendGenerateRequest(apiKey, modelId, parts, temperature, thinkingMode = 'minimal') {
+  const generationConfig = { temperature };
+  if (thinkingMode === 'minimal') {
+    generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+  } else if (thinkingMode === 'zero_budget') {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
   return fetch(`${API_BASE}/models/${encodeURIComponent(modelId)}:generateContent`, {
     method: 'POST',
     headers: {
@@ -190,14 +200,14 @@ async function sendGenerateRequest(apiKey, modelId, parts, temperature) {
     },
     body: JSON.stringify({
       contents: [{ parts }],
-      generationConfig: { temperature }
+      generationConfig
     })
   });
 }
 
 /**
- * Calls Gemini Flash directly from the browser using the locally stored API key.
- * Automatically discovers the latest active Flash model via ListModels if a 404 occurs.
+ * Calls Gemini Flash-Lite directly from the browser with minimal thinking overhead.
+ * Automatically falls back if thinkingLevel isn't supported or if a model ID returns 404.
  */
 export async function generateWithGemini({
   prompt,
@@ -225,7 +235,7 @@ export async function generateWithGemini({
   let response;
 
   try {
-    response = await sendGenerateRequest(apiKey, modelId, parts, temperature);
+    response = await sendGenerateRequest(apiKey, modelId, parts, temperature, 'minimal');
 
     // Self-heal if model ID was retired (404 Not Found)
     if (response.status === 404) {
@@ -233,7 +243,17 @@ export async function generateWithGemini({
       if (discovered) {
         modelId = discovered;
         setCachedModel(discovered);
-        response = await sendGenerateRequest(apiKey, modelId, parts, temperature);
+        response = await sendGenerateRequest(apiKey, modelId, parts, temperature, 'minimal');
+      }
+    }
+
+    // Fallback if a specific model generation rejects thinkingLevel (400 Bad Request)
+    if (response.status === 400) {
+      const clone = response.clone();
+      const errJson = await clone.json().catch(() => null);
+      const msg = String(errJson?.error?.message || '').toLowerCase();
+      if (msg.includes('thinking')) {
+        response = await sendGenerateRequest(apiKey, modelId, parts, temperature, 'none');
       }
     }
   } catch {
