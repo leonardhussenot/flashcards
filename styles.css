@@ -78,11 +78,22 @@ button {
   stroke-width: 1.75;
 }
 
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.icon-spin {
+  animation: spin 0.85s linear infinite;
+}
+
 .is-gone {
   display: none !important;
 }
 
 .app-shell {
+  position: relative;
   width: 100%;
   max-width: 440px;
   height: 100dvh;
@@ -388,8 +399,8 @@ button {
 
 .batch-actions {
   display: grid;
-  grid-template-columns: 1fr 1.35fr;
-  gap: 11px;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  gap: 10px;
 }
 
 .field {
@@ -988,8 +999,10 @@ button {
   margin: auto 0;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 18px;
   text-align: center;
+  min-height: 0;
+  max-height: 100%;
 }
 
 .complete-title {
@@ -1026,4 +1039,64 @@ button {
 
 .summary-icon {
   color: var(--muted);
+}
+
+.complete-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 11px;
+}
+
+.story-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 16px 18px;
+  text-align: left;
+  font-size: 14.5px;
+  line-height: 1.56;
+  color: var(--ink);
+  box-shadow: var(--shadow-soft);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  max-height: 44dvh;
+}
+
+.story-card p {
+  margin: 0 0 10px;
+}
+
+.story-card p:last-child {
+  margin-bottom: 0;
+}
+
+.story-card b {
+  font-weight: 600;
+  background: var(--surface-translation);
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+
+.key-btn {
+  position: relative;
+}
+
+.key-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: var(--ink);
+}
+
+.key-help-link {
+  font-size: 12px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.key-help-link:active {
+  color: var(--ink);
 }

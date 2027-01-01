@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deutsch-pwa-v8';
+const CACHE_NAME = 'deutsch-pwa-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './fsrs.js',
   './grammar.js',
   './dictionary.js',
+  './gemini.js',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './icon-192.png',

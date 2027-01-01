@@ -16,6 +16,13 @@ import {
 
 import { GRAMMAR_BY_LANG } from './grammar.js';
 import { filterAndSortCards } from './dictionary.js';
+import {
+  getGeminiApiKey,
+  setGeminiApiKey,
+  hasGeminiApiKey,
+  prepareImageForGemini,
+  generateWithGemini
+} from './gemini.js';
 
 const LANG_STORAGE_KEY = 'learned_lang';
 
@@ -172,6 +179,14 @@ const btnCopyPrompt = document.getElementById('btn-copy-prompt');
 const btnExport = document.getElementById('btn-export');
 const btnImport = document.getElementById('btn-import');
 const fileImport = document.getElementById('file-import');
+const btnApiKey = document.getElementById('btn-api-key');
+const keyDotEl = document.getElementById('key-dot');
+
+const keyOverlayEl = document.getElementById('key-overlay');
+const formApiKey = document.getElementById('form-api-key');
+const inputApiKey = document.getElementById('input-api-key');
+const btnClearKey = document.getElementById('btn-clear-key');
+const btnCancelKey = document.getElementById('btn-cancel-key');
 
 // Dictionary DOM
 const dictCountEl = document.getElementById('dict-count');
@@ -209,6 +224,10 @@ const addOneStatus = document.getElementById('add-one-status');
 const formBatch = document.getElementById('form-batch');
 const labelBatchTarget = document.getElementById('label-batch-target');
 const inputBatch = document.getElementById('input-batch');
+const btnBatchPhoto = document.getElementById('btn-batch-photo');
+const iconPhotoDefault = document.getElementById('icon-photo-default');
+const iconPhotoLoading = document.getElementById('icon-photo-loading');
+const fileBatchPhoto = document.getElementById('file-batch-photo');
 const btnBatchPaste = document.getElementById('btn-batch-paste');
 const batchStatus = document.getElementById('batch-status');
 
@@ -241,12 +260,19 @@ const completeTitleEl = document.getElementById('complete-title');
 const sumWellEl = document.getElementById('sum-well');
 const sumApproxEl = document.getElementById('sum-approx');
 const sumNotEl = document.getElementById('sum-not');
+const storyCardEl = document.getElementById('story-card');
+const btnCopyStory = document.getElementById('btn-copy-story');
+const iconStoryDefault = document.getElementById('icon-story-default');
+const iconStoryLoading = document.getElementById('icon-story-loading');
+const iconStoryCopied = document.getElementById('icon-story-copied');
+const completeStatusEl = document.getElementById('complete-status');
 const btnFinishSession = document.getElementById('btn-finish-session');
 
 // State
 let currentLang = loadSavedLang();
 let allCards = [];
 let sessionQueue = [];
+let sessionReviewedCards = [];
 let sessionIndex = 0;
 let isCardFlipped = false;
 let hasRevealedCurrent = false;
@@ -724,6 +750,7 @@ async function startRevisionSession() {
   if (!allCards.length) return;
 
   sessionQueue = buildRevisionSession(allCards, 20);
+  sessionReviewedCards = [];
   sessionIndex = 0;
   sessionStats = { well: 0, approx: 0, not: 0 };
 
@@ -755,6 +782,7 @@ async function handleRateCard(rating) {
   else sessionStats.not += 1;
 
   const updated = reviewCard(current.card, rating, Date.now());
+  sessionReviewedCards.push(updated);
   recordTodayReview(currentLang, allCards);
   await saveCard(updated, currentLang);
 
@@ -780,9 +808,105 @@ function finishRevisionSession() {
   sumWellEl.textContent = String(sessionStats.well);
   sumApproxEl.textContent = String(sessionStats.approx);
   sumNotEl.textContent = String(sessionStats.not);
+  completeStatusEl.textContent = '';
+  completeStatusEl.classList.remove('is-error');
+  storyCardEl.textContent = '';
+  storyCardEl.classList.add('is-gone');
+  btnCopyStory.disabled = false;
+  iconStoryDefault.classList.remove('is-gone');
+  iconStoryLoading.classList.add('is-gone');
+  iconStoryCopied.classList.add('is-gone');
+  btnCopyStory.classList.remove('btn-copied');
 
   showView('complete');
 }
+
+function buildSessionStoryPrompt(cards, lang) {
+  const list = cards
+    .map((c) => `- ${c.german} (${c.translation})`)
+    .join('\n');
+  const n = cards.length;
+  const wordLabel = n === 1 ? 'word/expression' : 'words and expressions';
+
+  if (lang === 'fr') {
+    return `Write a very short, engaging story in natural, idiomatic French (B2/C1 literary register, ~150–200 words) that weaves in ${n === 1 ? 'this' : 'all ' + n + ' of these'} French ${wordLabel} in context. Put each target expression in **bold** when it appears:\n\n${list}`;
+  }
+
+  return `Write a very short, engaging story in natural, accessible German (~120–180 words) that weaves in ${n === 1 ? 'this' : 'all ' + n + ' of these'} German ${wordLabel} in context (using the exact meaning given in parentheses). Put each target expression in **bold** when it appears, followed by a brief translation of the story at the end:\n\n${list}`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderStoryMarkdown(rawText) {
+  const escaped = escapeHtml(rawText.trim());
+  const formatted = escaped
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/\*(.+?)\*/g, '<i>$1</i>');
+
+  return formatted
+    .split(/\n\s*\n/)
+    .map((para) => `<p>${para.replace(/\n/g, '<br />')}</p>`)
+    .join('');
+}
+
+let storyCopyTimer = null;
+btnCopyStory.addEventListener('click', async () => {
+  if (!sessionReviewedCards.length || btnCopyStory.disabled) return;
+  const prompt = buildSessionStoryPrompt(sessionReviewedCards, currentLang);
+
+  if (hasGeminiApiKey()) {
+    btnCopyStory.disabled = true;
+    iconStoryDefault.classList.add('is-gone');
+    iconStoryCopied.classList.add('is-gone');
+    iconStoryLoading.classList.remove('is-gone');
+    completeStatusEl.classList.remove('is-error');
+    completeStatusEl.textContent = 'Writing story…';
+
+    try {
+      const storyText = await generateWithGemini({
+        prompt,
+        temperature: 0.75
+      });
+      storyCardEl.innerHTML = renderStoryMarkdown(storyText);
+      storyCardEl.classList.remove('is-gone');
+      completeStatusEl.textContent = '';
+    } catch (err) {
+      completeStatusEl.classList.add('is-error');
+      completeStatusEl.textContent = err.message || 'Could not generate story';
+    } finally {
+      btnCopyStory.disabled = false;
+      iconStoryLoading.classList.add('is-gone');
+      iconStoryDefault.classList.remove('is-gone');
+    }
+    return;
+  }
+
+  // Fallback when no API key is configured: copy prompt to clipboard
+  const ok = await copyTextToClipboard(prompt);
+  if (storyCopyTimer) clearTimeout(storyCopyTimer);
+
+  completeStatusEl.classList.remove('is-error');
+  if (ok) {
+    iconStoryDefault.classList.add('is-gone');
+    iconStoryCopied.classList.remove('is-gone');
+    btnCopyStory.classList.add('btn-copied');
+    completeStatusEl.textContent = 'Prompt copied (set API key on menu for in-app stories)';
+  } else {
+    completeStatusEl.textContent = 'Could not copy';
+  }
+
+  storyCopyTimer = setTimeout(() => {
+    iconStoryDefault.classList.remove('is-gone');
+    iconStoryCopied.classList.add('is-gone');
+    btnCopyStory.classList.remove('btn-copied');
+  }, 1800);
+});
 
 // --- INLINE CARD EDIT & DELETE DURING REVISION ---
 
@@ -916,6 +1040,65 @@ function parseBatchInput(rawText) {
 
   return { pairs };
 }
+
+btnBatchPhoto.addEventListener('click', () => {
+  if (btnBatchPhoto.disabled) return;
+  if (!hasGeminiApiKey()) {
+    openKeyOverlay(true);
+    return;
+  }
+  fileBatchPhoto.value = '';
+  fileBatchPhoto.click();
+});
+
+fileBatchPhoto.addEventListener('change', async () => {
+  const file = fileBatchPhoto.files && fileBatchPhoto.files[0];
+  if (!file) return;
+
+  btnBatchPhoto.disabled = true;
+  iconPhotoDefault.classList.add('is-gone');
+  iconPhotoLoading.classList.remove('is-gone');
+  batchStatus.classList.remove('is-error');
+  batchStatus.textContent = 'Extracting from image…';
+
+  try {
+    const cfg = getActiveConfig();
+    const { base64, mimeType } = await prepareImageForGemini(file);
+    const rawResult = await generateWithGemini({
+      prompt: cfg.aiPrompt,
+      imageBase64: base64,
+      mimeType,
+      temperature: 0.25
+    });
+
+    const cleaned = rawResult
+      .replace(/^```[\w-]*\s*/gm, '')
+      .replace(/```$/gm, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.includes('|'))
+      .join('\n');
+
+    if (!cleaned) {
+      batchStatus.classList.add('is-error');
+      batchStatus.textContent = 'No vocabulary pairs found in image';
+      return;
+    }
+
+    const existing = inputBatch.value.trim();
+    inputBatch.value = existing ? `${existing}\n${cleaned}` : cleaned;
+    const count = cleaned.split('\n').length;
+    batchStatus.classList.remove('is-error');
+    batchStatus.textContent = `Extracted ${count} ${count === 1 ? 'card' : 'cards'} — review & tap +`;
+  } catch (err) {
+    batchStatus.classList.add('is-error');
+    batchStatus.textContent = err.message || 'Image extraction failed';
+  } finally {
+    btnBatchPhoto.disabled = false;
+    iconPhotoLoading.classList.add('is-gone');
+    iconPhotoDefault.classList.remove('is-gone');
+  }
+});
 
 btnBatchPaste.addEventListener('click', async () => {
   if (!navigator.clipboard || !navigator.clipboard.readText) {
@@ -1150,9 +1333,61 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// --- ON-DEVICE GEMINI API KEY SHEET ---
+
+let openedKeyFromBatch = false;
+
+function updateKeyIndicator() {
+  keyDotEl.classList.toggle('is-gone', !hasGeminiApiKey());
+}
+
+function openKeyOverlay(fromBatch = false) {
+  openedKeyFromBatch = fromBatch;
+  const existingKey = getGeminiApiKey();
+  inputApiKey.value = existingKey;
+  btnClearKey.classList.toggle('is-gone', !existingKey);
+  keyOverlayEl.classList.remove('is-hidden');
+  setTimeout(() => inputApiKey.focus(), 40);
+}
+
+function closeKeyOverlay() {
+  keyOverlayEl.classList.add('is-hidden');
+}
+
+btnApiKey.addEventListener('click', () => openKeyOverlay(false));
+btnCancelKey.addEventListener('click', closeKeyOverlay);
+keyOverlayEl.addEventListener('click', (e) => {
+  if (e.target === keyOverlayEl) closeKeyOverlay();
+});
+
+btnClearKey.addEventListener('click', () => {
+  setGeminiApiKey('');
+  updateKeyIndicator();
+  closeKeyOverlay();
+  if (views.menu.classList.contains('is-active')) {
+    showMenuStatus('API key removed');
+  }
+});
+
+formApiKey.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const val = inputApiKey.value.trim();
+  setGeminiApiKey(val);
+  updateKeyIndicator();
+  closeKeyOverlay();
+
+  if (openedKeyFromBatch && val) {
+    batchStatus.classList.remove('is-error');
+    batchStatus.textContent = 'Key saved — tap the camera icon to snap a page';
+  } else if (views.menu.classList.contains('is-active')) {
+    showMenuStatus(val ? 'API key saved on this device' : 'API key removed');
+  }
+});
+
 // --- INITIALIZATION & SERVICE WORKER ---
 
 async function init() {
+  updateKeyIndicator();
   applyLanguageUI();
   await requestPersistentStorage();
   await refreshMenu();
