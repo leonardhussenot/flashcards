@@ -243,7 +243,7 @@ button {
 
 .menu-secondary-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 11px;
 }
 
@@ -399,8 +399,8 @@ button {
 
 .batch-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.35fr;
-  gap: 10px;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 11px;
 }
 
 .field {

@@ -37,10 +37,10 @@ const LANG_CONFIG = {
     batchLabel: 'German | Translation',
     batchPlaceholder:
       'der Hund | the dog\nsich erinnern an | se souvenir de\ntrotzdem | nevertheless',
-    aiPrompt: `Analyze this German image or text and extract vocabulary for flashcards.
+    aiPrompt: `Analyze the attached German image(s) and extract vocabulary across all pages for flashcards.
 
-- If the source is already a vocabulary list, extract all entries.
-- If the source is a full page of prose, dialogue, or an article, be selective: extract ONLY the salient, high-value words, collocations, and idiomatic expressions worth learning (skip basic filler words, proper names, and trivial grammar words). Convert conjugated verbs or declined nouns from the text into their clean base dictionary form.
+- If a page is already a vocabulary list, extract all entries.
+- If a page is prose, dialogue, or an article, be selective: extract ONLY the salient, high-value words, collocations, and idiomatic expressions worth learning (skip basic filler words, proper names, and trivial grammar words). Convert conjugated verbs or declined nouns from the text into their clean base dictionary form.
 
 Output ONLY the extracted pairs, one per line, in this exact format:
 German | Translation
@@ -61,12 +61,12 @@ Rules:
     batchLabel: 'French | Translation',
     batchPlaceholder:
       "un écueil | eine Klippe / Hürde\ns'en tenir à | sich beschränken auf\navoir beau (+ inf.) | vergeblich …",
-    aiPrompt: `You are helping an advanced (B2/C1) German-speaking learner build flashcards from a page of a French book.
+    aiPrompt: `You are helping an advanced (B2/C1) German-speaking learner build flashcards from page(s) of a French book.
 
-Carefully read this page of French text and extract ONLY the most valuable advanced vocabulary, nuanced collocations, literary verbs/adjectives, and idiomatic expressions worth adding to a B2–C2 flashcard deck.
+Carefully read all attached French book page(s) and extract ONLY the most valuable advanced vocabulary, nuanced collocations, literary verbs/adjectives, and idiomatic expressions worth adding to a B2–C2 flashcard deck.
 
 Selection & normalization rules:
-- Skip all A1–B1 everyday words and obvious cognates (unless used as false friends or in a non-literal idiomatic sense). Prefer quality over quantity (typically 5–15 strong items from a page).
+- Skip all A1–B1 everyday words and obvious cognates (unless used as false friends or in a non-literal idiomatic sense). Prefer quality over quantity (typically 5–15 strong items per page).
 - Convert conjugated verbs (including passé simple or subjunctive), plurals, and inflected phrases from the text into their clean base dictionary form.
 - For nouns, always make gender explicit via the article: use "le" or "la", and if the noun starts with a vowel or mute h ("l'…"), use "un" or "une" (e.g. un écueil, une entrave) so gender is never hidden.
 - For verbs and idioms, include reflexive pronouns and fixed prepositions (e.g. s'en tenir à, se garder de, avoir beau + inf.).
@@ -175,7 +175,6 @@ const btnGoDictionary = document.getElementById('btn-go-dictionary');
 const btnGoGrammar = document.getElementById('btn-go-grammar');
 const btnGoAddOne = document.getElementById('btn-go-add-one');
 const btnGoBatch = document.getElementById('btn-go-batch');
-const btnCopyPrompt = document.getElementById('btn-copy-prompt');
 const btnExport = document.getElementById('btn-export');
 const btnImport = document.getElementById('btn-import');
 const fileImport = document.getElementById('file-import');
@@ -228,7 +227,6 @@ const btnBatchPhoto = document.getElementById('btn-batch-photo');
 const iconPhotoDefault = document.getElementById('icon-photo-default');
 const iconPhotoLoading = document.getElementById('icon-photo-loading');
 const fileBatchPhoto = document.getElementById('file-batch-photo');
-const btnBatchPaste = document.getElementById('btn-batch-paste');
 const batchStatus = document.getElementById('batch-status');
 
 // Revise DOM
@@ -264,7 +262,6 @@ const storyCardEl = document.getElementById('story-card');
 const btnCopyStory = document.getElementById('btn-copy-story');
 const iconStoryDefault = document.getElementById('icon-story-default');
 const iconStoryLoading = document.getElementById('icon-story-loading');
-const iconStoryCopied = document.getElementById('icon-story-copied');
 const completeStatusEl = document.getElementById('complete-status');
 const btnFinishSession = document.getElementById('btn-finish-session');
 
@@ -823,8 +820,6 @@ function finishRevisionSession() {
   btnCopyStory.disabled = false;
   iconStoryDefault.classList.remove('is-gone');
   iconStoryLoading.classList.add('is-gone');
-  iconStoryCopied.classList.add('is-gone');
-  btnCopyStory.classList.remove('btn-copied');
 
   showView('complete');
 }
@@ -887,73 +882,54 @@ function maybePrefetchSessionStory() {
   }).catch(() => null);
 }
 
-let storyCopyTimer = null;
-btnCopyStory.addEventListener('click', async () => {
+async function runSessionStoryGeneration() {
   if (!sessionReviewedCards.length || btnCopyStory.disabled) return;
-  const prompt = buildSessionStoryPrompt(sessionReviewedCards, currentLang);
-
-  if (hasGeminiApiKey()) {
-    btnCopyStory.disabled = true;
-    iconStoryDefault.classList.add('is-gone');
-    iconStoryCopied.classList.add('is-gone');
-    iconStoryLoading.classList.remove('is-gone');
-    completeStatusEl.classList.remove('is-error');
-
-    try {
-      let storyText = null;
-      const reviewedKey = getStoryCardsKey(sessionReviewedCards, currentLang);
-
-      if (
-        !storyAlreadyDisplayed &&
-        storyPrefetchPromise &&
-        storyPrefetchKey === reviewedKey
-      ) {
-        storyText = await storyPrefetchPromise;
-      }
-
-      if (!storyText) {
-        completeStatusEl.textContent = 'Writing story…';
-        storyText = await generateWithGemini({
-          prompt,
-          temperature: 0.75
-        });
-      }
-
-      storyCardEl.innerHTML = renderStoryMarkdown(storyText);
-      storyCardEl.classList.remove('is-gone');
-      storyAlreadyDisplayed = true;
-      completeStatusEl.textContent = '';
-    } catch (err) {
-      completeStatusEl.classList.add('is-error');
-      completeStatusEl.textContent = err.message || 'Could not generate story';
-    } finally {
-      btnCopyStory.disabled = false;
-      iconStoryLoading.classList.add('is-gone');
-      iconStoryDefault.classList.remove('is-gone');
-    }
+  if (!hasGeminiApiKey()) {
+    openKeyOverlay('story');
     return;
   }
 
-  // Fallback when no API key is configured: copy prompt to clipboard
-  const ok = await copyTextToClipboard(prompt);
-  if (storyCopyTimer) clearTimeout(storyCopyTimer);
-
+  const prompt = buildSessionStoryPrompt(sessionReviewedCards, currentLang);
+  btnCopyStory.disabled = true;
+  iconStoryDefault.classList.add('is-gone');
+  iconStoryLoading.classList.remove('is-gone');
   completeStatusEl.classList.remove('is-error');
-  if (ok) {
-    iconStoryDefault.classList.add('is-gone');
-    iconStoryCopied.classList.remove('is-gone');
-    btnCopyStory.classList.add('btn-copied');
-    completeStatusEl.textContent = 'Prompt copied (set API key on menu for in-app stories)';
-  } else {
-    completeStatusEl.textContent = 'Could not copy';
-  }
 
-  storyCopyTimer = setTimeout(() => {
+  try {
+    let storyText = null;
+    const reviewedKey = getStoryCardsKey(sessionReviewedCards, currentLang);
+
+    if (
+      !storyAlreadyDisplayed &&
+      storyPrefetchPromise &&
+      storyPrefetchKey === reviewedKey
+    ) {
+      storyText = await storyPrefetchPromise;
+    }
+
+    if (!storyText) {
+      completeStatusEl.textContent = 'Writing story…';
+      storyText = await generateWithGemini({
+        prompt,
+        temperature: 0.75
+      });
+    }
+
+    storyCardEl.innerHTML = renderStoryMarkdown(storyText);
+    storyCardEl.classList.remove('is-gone');
+    storyAlreadyDisplayed = true;
+    completeStatusEl.textContent = '';
+  } catch (err) {
+    completeStatusEl.classList.add('is-error');
+    completeStatusEl.textContent = err.message || 'Could not generate story';
+  } finally {
+    btnCopyStory.disabled = false;
+    iconStoryLoading.classList.add('is-gone');
     iconStoryDefault.classList.remove('is-gone');
-    iconStoryCopied.classList.add('is-gone');
-    btnCopyStory.classList.remove('btn-copied');
-  }, 1800);
-});
+  }
+}
+
+btnCopyStory.addEventListener('click', runSessionStoryGeneration);
 
 // --- INLINE CARD EDIT & DELETE DURING REVISION ---
 
@@ -1098,7 +1074,7 @@ function parseBatchInput(rawText) {
 btnBatchPhoto.addEventListener('click', () => {
   if (btnBatchPhoto.disabled) return;
   if (!hasGeminiApiKey()) {
-    openKeyOverlay(true);
+    openKeyOverlay('batch');
     return;
   }
   fileBatchPhoto.value = '';
@@ -1106,78 +1082,84 @@ btnBatchPhoto.addEventListener('click', () => {
 });
 
 fileBatchPhoto.addEventListener('change', async () => {
-  const file = fileBatchPhoto.files && fileBatchPhoto.files[0];
-  if (!file) return;
+  const files = Array.from(fileBatchPhoto.files || []);
+  if (!files.length) return;
 
   btnBatchPhoto.disabled = true;
   iconPhotoDefault.classList.add('is-gone');
   iconPhotoLoading.classList.remove('is-gone');
   batchStatus.classList.remove('is-error');
-  batchStatus.textContent = 'Extracting from image…';
 
   try {
     const cfg = getActiveConfig();
-    const { base64, mimeType } = await prepareImageForGemini(file);
-    const rawResult = await generateWithGemini({
-      prompt: cfg.aiPrompt,
-      imageBase64: base64,
-      mimeType,
-      temperature: 0.25
-    });
+    const PHOTO_CHUNK_SIZE = 3;
+    const total = files.length;
+    const seenTargets = new Set();
+    const extractedLines = [];
 
-    const cleaned = rawResult
-      .replace(/^```[\w-]*\s*/gm, '')
-      .replace(/```$/gm, '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.includes('|'))
-      .join('\n');
+    for (let start = 0; start < total; start += PHOTO_CHUNK_SIZE) {
+      const chunk = files.slice(start, start + PHOTO_CHUNK_SIZE);
+      const end = Math.min(start + PHOTO_CHUNK_SIZE, total);
 
-    if (!cleaned) {
+      if (total === 1) {
+        batchStatus.textContent = 'Extracting from photo…';
+      } else if (total <= PHOTO_CHUNK_SIZE) {
+        batchStatus.textContent = `Extracting from ${total} photos…`;
+      } else {
+        batchStatus.textContent = `Extracting photos ${start + 1}–${end} of ${total}…`;
+      }
+
+      const preparedImages = await Promise.all(
+        chunk.map((f) => prepareImageForGemini(f))
+      );
+      const rawResult = await generateWithGemini({
+        prompt: cfg.aiPrompt,
+        images: preparedImages,
+        temperature: 0.25
+      });
+
+      const lines = rawResult
+        .replace(/^```[\w-]*\s*/gm, '')
+        .replace(/```$/gm, '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.includes('|'));
+
+      for (const line of lines) {
+        const sepIdx = line.indexOf('|');
+        const left = cleanText(line.slice(0, sepIdx));
+        const right = cleanText(line.slice(sepIdx + 1));
+        if (!left || !right) continue;
+        const normKey = left.toLowerCase();
+        if (seenTargets.has(normKey)) continue;
+        seenTargets.add(normKey);
+        extractedLines.push(`${left} | ${right}`);
+      }
+    }
+
+    if (!extractedLines.length) {
       batchStatus.classList.add('is-error');
-      batchStatus.textContent = 'No vocabulary pairs found in image';
+      batchStatus.textContent =
+        total === 1
+          ? 'No vocabulary pairs found in photo'
+          : 'No vocabulary pairs found in photos';
       return;
     }
 
+    const joined = extractedLines.join('\n');
     const existing = inputBatch.value.trim();
-    inputBatch.value = existing ? `${existing}\n${cleaned}` : cleaned;
-    const count = cleaned.split('\n').length;
+    inputBatch.value = existing ? `${existing}\n${joined}` : joined;
+    const count = extractedLines.length;
+    const fromSuffix = total > 1 ? ` from ${total} photos` : '';
     batchStatus.classList.remove('is-error');
-    batchStatus.textContent = `Extracted ${count} ${count === 1 ? 'card' : 'cards'} — review & tap +`;
+    batchStatus.textContent = `Extracted ${count} ${count === 1 ? 'card' : 'cards'}${fromSuffix} — review & tap +`;
   } catch (err) {
     batchStatus.classList.add('is-error');
-    batchStatus.textContent = err.message || 'Image extraction failed';
+    batchStatus.textContent = err.message || 'Photo extraction failed';
   } finally {
     btnBatchPhoto.disabled = false;
     iconPhotoLoading.classList.add('is-gone');
     iconPhotoDefault.classList.remove('is-gone');
-  }
-});
-
-btnBatchPaste.addEventListener('click', async () => {
-  if (!navigator.clipboard || !navigator.clipboard.readText) {
-    batchStatus.classList.add('is-error');
-    batchStatus.textContent = 'Clipboard paste requires HTTPS or localhost';
-    return;
-  }
-
-  try {
-    const clipText = await navigator.clipboard.readText();
-    const trimmed = clipText.trim();
-    if (!trimmed) {
-      batchStatus.classList.remove('is-error');
-      batchStatus.textContent = 'Clipboard is empty';
-      return;
-    }
-
-    const existing = inputBatch.value.trim();
-    inputBatch.value = existing ? `${existing}\n${trimmed}` : trimmed;
-    const lineCount = trimmed.split(/\r?\n/).filter((l) => l.trim()).length;
-    batchStatus.classList.remove('is-error');
-    batchStatus.textContent = `Pasted ${lineCount} ${lineCount === 1 ? 'line' : 'lines'}`;
-  } catch {
-    batchStatus.classList.add('is-error');
-    batchStatus.textContent = 'Paste declined or unavailable';
   }
 });
 
@@ -1199,54 +1181,6 @@ formBatch.addEventListener('submit', async (e) => {
   if (added > 0) parts.push(`Added ${added} ${added === 1 ? 'card' : 'cards'}`);
   if (updated > 0) parts.push(`updated ${updated} existing`);
   batchStatus.textContent = parts.join(' · ');
-});
-
-// --- COPY AI PROMPT ---
-
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy textarea copy
-    }
-  }
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.setAttribute('readonly', '');
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(ta);
-  return ok;
-}
-
-const iconPromptDefault = document.getElementById('icon-prompt-default');
-const iconPromptCopied = document.getElementById('icon-prompt-copied');
-let copyBtnTimer = null;
-
-btnCopyPrompt.addEventListener('click', async () => {
-  const cfg = getActiveConfig();
-  const ok = await copyTextToClipboard(cfg.aiPrompt);
-  if (copyBtnTimer) clearTimeout(copyBtnTimer);
-
-  if (ok) {
-    iconPromptDefault.classList.add('is-gone');
-    iconPromptCopied.classList.remove('is-gone');
-    btnCopyPrompt.classList.add('btn-copied');
-    showMenuStatus(`${currentLang.toUpperCase()} prompt copied`);
-  } else {
-    showMenuStatus('Could not copy');
-  }
-
-  copyBtnTimer = setTimeout(() => {
-    iconPromptDefault.classList.remove('is-gone');
-    iconPromptCopied.classList.add('is-gone');
-    btnCopyPrompt.classList.remove('btn-copied');
-  }, 1800);
 });
 
 // --- JSON BACKUP EXPORT & IMPORT ---
@@ -1389,14 +1323,14 @@ document.addEventListener('visibilitychange', () => {
 
 // --- ON-DEVICE GEMINI API KEY SHEET ---
 
-let openedKeyFromBatch = false;
+let keyOverlaySource = null;
 
 function updateKeyIndicator() {
   keyDotEl.classList.toggle('is-gone', !hasGeminiApiKey());
 }
 
-function openKeyOverlay(fromBatch = false) {
-  openedKeyFromBatch = fromBatch;
+function openKeyOverlay(source = null) {
+  keyOverlaySource = source;
   const existingKey = getGeminiApiKey();
   inputApiKey.value = existingKey;
   btnClearKey.classList.toggle('is-gone', !existingKey);
@@ -1408,7 +1342,7 @@ function closeKeyOverlay() {
   keyOverlayEl.classList.add('is-hidden');
 }
 
-btnApiKey.addEventListener('click', () => openKeyOverlay(false));
+btnApiKey.addEventListener('click', () => openKeyOverlay('menu'));
 btnCancelKey.addEventListener('click', closeKeyOverlay);
 keyOverlayEl.addEventListener('click', (e) => {
   if (e.target === keyOverlayEl) closeKeyOverlay();
@@ -1430,9 +1364,11 @@ formApiKey.addEventListener('submit', (e) => {
   updateKeyIndicator();
   closeKeyOverlay();
 
-  if (openedKeyFromBatch && val) {
+  if (keyOverlaySource === 'batch' && val) {
     batchStatus.classList.remove('is-error');
-    batchStatus.textContent = 'Key saved — tap the camera icon to snap a page';
+    batchStatus.textContent = 'Key saved — tap the camera icon to select photos';
+  } else if (keyOverlaySource === 'story' && val) {
+    runSessionStoryGeneration();
   } else if (views.menu.classList.contains('is-active')) {
     showMenuStatus(val ? 'API key saved on this device' : 'API key removed');
   }

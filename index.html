@@ -125,7 +125,7 @@
             </button>
           </div>
 
-          <!-- Add Cards row: Add One + Batch Add + Copy AI Prompt -->
+          <!-- Add Cards row: Add One + Batch Add -->
           <div class="menu-secondary-grid">
             <button
               id="btn-go-add-one"
@@ -150,36 +150,6 @@
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 7h11M4 12h11M4 17h7" />
                 <path d="M17.5 13.5v6M14.5 16.5h6" />
-              </svg>
-            </button>
-
-            <button
-              id="btn-copy-prompt"
-              class="btn btn-tile"
-              type="button"
-              aria-label="Copy AI extraction prompt"
-              title="Copy AI prompt"
-            >
-              <svg
-                id="icon-prompt-default"
-                class="icon"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path
-                  d="M11 3.5l1.6 4.4 4.4 1.6-4.4 1.6L11 15.5 9.4 11.1 5 9.5l4.4-1.6L11 3.5z"
-                />
-                <path
-                  d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"
-                />
-              </svg>
-              <svg
-                id="icon-prompt-copied"
-                class="icon is-gone"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M5 12.5l4.5 4.5L19 7.5" />
               </svg>
             </button>
           </div>
@@ -496,8 +466,8 @@
               id="btn-batch-photo"
               class="btn"
               type="button"
-              aria-label="Extract cards from a book page photo"
-              title="Extract from photo (Gemini)"
+              aria-label="Extract cards from one or more photos"
+              title="Extract from photos (Gemini)"
             >
               <svg
                 id="icon-photo-default"
@@ -523,21 +493,9 @@
               id="file-batch-photo"
               type="file"
               accept="image/*"
+              multiple
               hidden
             />
-            <button
-              id="btn-batch-paste"
-              class="btn"
-              type="button"
-              aria-label="Paste from clipboard"
-              title="Paste from clipboard"
-            >
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 4.5H7A2 2 0 0 0 5 6.5v12A2 2 0 0 0 7 20.5h10a2 2 0 0 0 2-2v-12a2 2 0 0 0-2-2h-2" />
-                <rect x="9" y="3" width="6" height="3.5" rx="1.2" />
-                <path d="M9 11.5h6M9 15.5h4" />
-              </svg>
-            </button>
             <button
               class="btn btn-primary"
               type="submit"
@@ -763,7 +721,7 @@
               id="btn-copy-story"
               class="btn"
               type="button"
-              aria-label="Generate short story with Gemini (or copy prompt)"
+              aria-label="Generate short story with Gemini"
               title="Generate short story"
             >
               <svg
@@ -784,14 +742,6 @@
                 aria-hidden="true"
               >
                 <path d="M12 3.5a8.5 8.5 0 1 1-6 2.5" />
-              </svg>
-              <svg
-                id="icon-story-copied"
-                class="icon is-gone"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M5.5 12.5l4.2 4.2L18.5 8" />
               </svg>
             </button>
 

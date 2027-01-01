@@ -211,6 +211,7 @@ async function sendGenerateRequest(apiKey, modelId, parts, temperature, thinking
  */
 export async function generateWithGemini({
   prompt,
+  images = [],
   imageBase64 = null,
   mimeType = 'image/jpeg',
   temperature = 0.4
@@ -221,6 +222,16 @@ export async function generateWithGemini({
   }
 
   const parts = [];
+  for (const img of images) {
+    if (img && img.base64) {
+      parts.push({
+        inline_data: {
+          mime_type: img.mimeType || 'image/jpeg',
+          data: img.base64
+        }
+      });
+    }
+  }
   if (imageBase64) {
     parts.push({
       inline_data: {
