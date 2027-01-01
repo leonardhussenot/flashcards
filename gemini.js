@@ -1,8 +1,25 @@
 // Client-side Gemini API helper (BYOK stored strictly in local device storage)
+// Uses floating 'gemini-flash-latest' by default + automatic ListModels self-healing on 404
 
 const API_KEY_STORAGE = 'gemini_api_key';
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const MODEL_CACHE_STORAGE = 'gemini_active_model';
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const DEFAULT_MODEL = 'gemini-flash-latest';
+
+const EXCLUDED_MODEL_KEYWORDS = [
+  'tts',
+  'imagen',
+  'image-generation',
+  '-image',
+  'veo',
+  'embedding',
+  'aqa',
+  'audio',
+  'live',
+  'robotics',
+  'computer-use',
+  'thinking-exp'
+];
 
 export function getGeminiApiKey() {
   try {
@@ -19,6 +36,7 @@ export function setGeminiApiKey(key) {
       localStorage.setItem(API_KEY_STORAGE, cleaned);
     } else {
       localStorage.removeItem(API_KEY_STORAGE);
+      localStorage.removeItem(MODEL_CACHE_STORAGE);
     }
   } catch {
     // Ignore storage errors
@@ -27,6 +45,79 @@ export function setGeminiApiKey(key) {
 
 export function hasGeminiApiKey() {
   return getGeminiApiKey().length > 0;
+}
+
+function getCachedModel() {
+  try {
+    return (localStorage.getItem(MODEL_CACHE_STORAGE) || '').trim() || DEFAULT_MODEL;
+  } catch {
+    return DEFAULT_MODEL;
+  }
+}
+
+function setCachedModel(modelId) {
+  try {
+    if (modelId) {
+      localStorage.setItem(MODEL_CACHE_STORAGE, modelId);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Ranks available ListModels entries to pick the best general multimodal Flash model.
+ */
+export function pickBestFlashModel(modelsList, failedModel = '') {
+  if (!Array.isArray(modelsList)) return null;
+
+  const candidates = [];
+  for (const m of modelsList) {
+    const rawName = String(m?.name || '');
+    const id = rawName.replace(/^models\//, '');
+    if (!id || id === failedModel) continue;
+
+    const methods = m?.supportedGenerationMethods || [];
+    if (!methods.includes('generateContent')) continue;
+    if (!id.startsWith('gemini-')) continue;
+
+    const lower = id.toLowerCase();
+    if (EXCLUDED_MODEL_KEYWORDS.some((kw) => lower.includes(kw))) continue;
+
+    // Extract numeric version if present (e.g. gemini-3.8-flash -> 3.8)
+    const verMatch = lower.match(/^gemini-(\d+(?:\.\d+)?)/);
+    const version = verMatch ? parseFloat(verMatch[1]) : 0;
+
+    const isFlash = lower.includes('flash');
+    const isLite = lower.includes('lite');
+    const isPreview = lower.includes('preview') || lower.includes('exp');
+    const isLatestAlias = lower === 'gemini-flash-latest';
+
+    // Score: prefer standard Flash (non-lite, non-preview) with highest version
+    let score = 0;
+    if (isFlash && !isLite) score += 1000;
+    else if (isFlash && isLite) score += 700;
+    else score += 300;
+
+    if (isLatestAlias) score += 150;
+    if (!isPreview) score += 80;
+    score += version * 20;
+
+    candidates.push({ id, score });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.length > 0 ? candidates[0].id : null;
+}
+
+async function discoverActiveModel(apiKey, failedModel = '') {
+  const res = await fetch(`${API_BASE}/models?pageSize=100`, {
+    method: 'GET',
+    headers: { 'x-goog-api-key': apiKey }
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return pickBestFlashModel(data?.models || [], failedModel);
 }
 
 function readFileAsDataUrl(file) {
@@ -50,7 +141,6 @@ function loadImageElement(url) {
 /**
  * Downscales high-res iPhone photos (HEIC/JPEG/PNG) on-device to a crisp ~1600px JPEG
  * so uploads are fast (~250 KB) and light on free-tier token limits.
- * @returns {Promise<{ base64: string, mimeType: string }>}
  */
 export async function prepareImageForGemini(file, maxEdge = 1600, quality = 0.84) {
   const objectUrl = URL.createObjectURL(file);
@@ -77,7 +167,6 @@ export async function prepareImageForGemini(file, maxEdge = 1600, quality = 0.84
       mimeType: 'image/jpeg'
     };
   } catch {
-    // Fallback: send raw file bytes if browser cannot canvas-decode format
     const rawDataUrl = await readFileAsDataUrl(file);
     const commaIdx = rawDataUrl.indexOf(',');
     if (commaIdx === -1) {
@@ -92,8 +181,23 @@ export async function prepareImageForGemini(file, maxEdge = 1600, quality = 0.84
   }
 }
 
+async function sendGenerateRequest(apiKey, modelId, parts, temperature) {
+  return fetch(`${API_BASE}/models/${encodeURIComponent(modelId)}:generateContent`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: { temperature }
+    })
+  });
+}
+
 /**
- * Calls Gemini 2.5 Flash directly from the browser using the locally stored API key.
+ * Calls Gemini Flash directly from the browser using the locally stored API key.
+ * Automatically discovers the latest active Flash model via ListModels if a 404 occurs.
  */
 export async function generateWithGemini({
   prompt,
@@ -117,31 +221,45 @@ export async function generateWithGemini({
   }
   parts.push({ text: prompt });
 
+  let modelId = getCachedModel();
   let response;
+
   try {
-    response = await fetch(GEMINI_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { temperature }
-      })
-    });
+    response = await sendGenerateRequest(apiKey, modelId, parts, temperature);
+
+    // Self-heal if model ID was retired (404 Not Found)
+    if (response.status === 404) {
+      const discovered = await discoverActiveModel(apiKey, modelId);
+      if (discovered) {
+        modelId = discovered;
+        setCachedModel(discovered);
+        response = await sendGenerateRequest(apiKey, modelId, parts, temperature);
+      }
+    }
   } catch {
     throw new Error('Network error — check your internet connection');
   }
 
   if (!response.ok) {
-    if (response.status === 400 || response.status === 401 || response.status === 403) {
-      throw new Error('Invalid Gemini API key — tap the key icon on the menu');
+    let apiMsg = '';
+    try {
+      const errBody = await response.json();
+      apiMsg = errBody?.error?.message || '';
+    } catch {
+      // Ignore non-JSON error body
+    }
+
+    if (response.status === 401 || response.status === 403 || apiMsg.toLowerCase().includes('api key')) {
+      throw new Error('Invalid Gemini API key — check the key icon on the menu');
     }
     if (response.status === 429) {
       throw new Error('Free-tier rate limit reached — wait ~30s and try again');
     }
-    throw new Error(`Gemini API error (${response.status})`);
+    throw new Error(
+      apiMsg
+        ? `Gemini error (${response.status}): ${apiMsg.slice(0, 90)}`
+        : `Gemini API error (${response.status})`
+    );
   }
 
   const data = await response.json();
