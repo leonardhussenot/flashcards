@@ -142,10 +142,10 @@ function loadImageElement(url) {
 }
 
 /**
- * Downscales high-res iPhone photos (HEIC/JPEG/PNG) on-device to a crisp ~1280px JPEG
- * (~120-180 KB) for fast mobile uploads and rapid OCR tokenization.
+ * Downscales high-res iPhone photos (HEIC/JPEG/PNG) on-device to a razor-sharp
+ * ~2048px JPEG (~350-480 KB, aligned with Gemini's 768px OCR tiling) using high-quality resampling.
  */
-export async function prepareImageForGemini(file, maxEdge = 1280, quality = 0.78) {
+export async function prepareImageForGemini(file, maxEdge = 2048, quality = 0.88) {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await loadImageElement(objectUrl);
@@ -161,6 +161,8 @@ export async function prepareImageForGemini(file, maxEdge = 1280, quality = 0.78
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
     const dataUrl = canvas.toDataURL('image/jpeg', quality);
@@ -184,12 +186,19 @@ export async function prepareImageForGemini(file, maxEdge = 1280, quality = 0.78
   }
 }
 
-async function sendGenerateRequest(apiKey, modelId, parts, temperature, thinkingMode = 'minimal') {
+async function sendGenerateRequest(
+  apiKey,
+  modelId,
+  parts,
+  temperature,
+  { thinkingMode = 'minimal', highResMedia = false } = {}
+) {
   const generationConfig = { temperature };
   if (thinkingMode === 'minimal') {
     generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-  } else if (thinkingMode === 'zero_budget') {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  if (highResMedia) {
+    generationConfig.mediaResolution = 'MEDIA_RESOLUTION_HIGH';
   }
 
   return fetch(`${API_BASE}/models/${encodeURIComponent(modelId)}:generateContent`, {
@@ -242,11 +251,14 @@ export async function generateWithGemini({
   }
   parts.push({ text: prompt });
 
+  const hasImages = parts.some((p) => Boolean(p.inline_data));
+  const reqOpts = { thinkingMode: 'minimal', highResMedia: hasImages };
+
   let modelId = getCachedModel();
   let response;
 
   try {
-    response = await sendGenerateRequest(apiKey, modelId, parts, temperature, 'minimal');
+    response = await sendGenerateRequest(apiKey, modelId, parts, temperature, reqOpts);
 
     // Self-heal if model ID was retired (404 Not Found)
     if (response.status === 404) {
@@ -254,17 +266,20 @@ export async function generateWithGemini({
       if (discovered) {
         modelId = discovered;
         setCachedModel(discovered);
-        response = await sendGenerateRequest(apiKey, modelId, parts, temperature, 'minimal');
+        response = await sendGenerateRequest(apiKey, modelId, parts, temperature, reqOpts);
       }
     }
 
-    // Fallback if a specific model generation rejects thinkingLevel (400 Bad Request)
+    // Fallback if a model variant rejects thinkingLevel or mediaResolution (400 Bad Request)
     if (response.status === 400) {
       const clone = response.clone();
       const errJson = await clone.json().catch(() => null);
       const msg = String(errJson?.error?.message || '').toLowerCase();
-      if (msg.includes('thinking')) {
-        response = await sendGenerateRequest(apiKey, modelId, parts, temperature, 'none');
+      if (msg.includes('thinking') || msg.includes('media')) {
+        response = await sendGenerateRequest(apiKey, modelId, parts, temperature, {
+          thinkingMode: msg.includes('thinking') ? 'none' : 'minimal',
+          highResMedia: msg.includes('media') ? false : hasImages
+        });
       }
     }
   } catch {

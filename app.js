@@ -1092,7 +1092,7 @@ fileBatchPhoto.addEventListener('change', async () => {
 
   try {
     const cfg = getActiveConfig();
-    const PHOTO_CHUNK_SIZE = 3;
+    const PHOTO_CHUNK_SIZE = 2;
     const total = files.length;
     const seenTargets = new Set();
     const extractedLines = [];
